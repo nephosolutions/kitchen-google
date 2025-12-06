@@ -93,6 +93,7 @@ module Kitchen
       default_config :inst_name, nil
       default_config :service_account_name, "default"
       default_config :service_account_scopes, []
+      default_config :shielded_instance_config, nil
       default_config :tags, []
       default_config :preemptible, false
       default_config :auto_restart, false
@@ -831,17 +832,18 @@ module Kitchen
       # @param server_name [String] the instance name
       # @return [Google::Apis::ComputeV1::Instance] the instance to create
       def create_instance_object(server_name)
-        inst_obj                    = Google::Apis::ComputeV1::Instance.new
-        inst_obj.name               = server_name
-        inst_obj.disks              = create_disks(server_name)
-        inst_obj.machine_type       = machine_type_url
-        inst_obj.guest_accelerators = instance_guest_accelerators
-        inst_obj.metadata           = instance_metadata
-        inst_obj.network_interfaces = instance_network_interfaces
-        inst_obj.scheduling         = instance_scheduling
-        inst_obj.service_accounts   = instance_service_accounts unless instance_service_accounts.nil?
-        inst_obj.tags               = instance_tags
-        inst_obj.labels             = instance_labels
+        inst_obj                          = Google::Apis::ComputeV1::Instance.new
+        inst_obj.name                     = server_name
+        inst_obj.disks                    = create_disks(server_name)
+        inst_obj.machine_type             = machine_type_url
+        inst_obj.guest_accelerators       = instance_guest_accelerators
+        inst_obj.metadata                 = instance_metadata
+        inst_obj.network_interfaces       = instance_network_interfaces
+        inst_obj.scheduling               = instance_scheduling
+        inst_obj.service_accounts         = instance_service_accounts unless instance_service_accounts.nil?
+        inst_obj.shielded_instance_config = shielded_instance_config unless shielded_instance_config.nil?
+        inst_obj.tags                     = instance_tags
+        inst_obj.labels                   = instance_labels
 
         inst_obj
       end
@@ -1418,6 +1420,26 @@ module Kitchen
       # @return [String] the scope path
       def translate_scope_alias(scope_alias)
         SCOPE_ALIAS_MAP.fetch(scope_alias, scope_alias)
+      end
+
+      # The Shielded VM options for the instance, or nil when none are
+      # configured so that GCE applies the image's own defaults.
+      #
+      # Only the keys the user sets are sent. A flag left out stays nil, so
+      # GCE decides it the same way it would without this option.
+      #
+      # @return [Google::Apis::ComputeV1::ShieldedInstanceConfig, nil] the
+      #   Shielded VM options, or nil when `shielded_instance_config` is unset
+      #   or empty
+      def shielded_instance_config
+        return if config[:shielded_instance_config].nil? || config[:shielded_instance_config].empty?
+
+        shielded_instance_config                             = Google::Apis::ComputeV1::ShieldedInstanceConfig.new
+        shielded_instance_config.enable_secure_boot          = config[:shielded_instance_config][:enable_secure_boot]
+        shielded_instance_config.enable_vtpm                 = config[:shielded_instance_config][:enable_vtpm]
+        shielded_instance_config.enable_integrity_monitoring = config[:shielded_instance_config][:enable_integrity_monitoring]
+
+        shielded_instance_config
       end
 
       # The configured network tags in the form the GCE API expects.

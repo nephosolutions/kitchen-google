@@ -209,6 +209,7 @@ You must also specify **either `zone` or `region`**, and **either `image_family`
 | `metadata` | `{}` | Instance metadata key/value pairs. Merged over the metadata the driver sets itself (`created-by`, `test-kitchen-instance`, `test-kitchen-user`, and `windows-startup-script-ps1` on Windows), so setting one of those keys replaces the driver's value and logs a warning. |
 | `labels` | `{}` | Labels applied to the instance as key/value pairs. |
 | `tags` | `[]` | Network tags applied to the instance, used by firewall rules. |
+| `shielded_instance_config` | `nil` | Hash of [Shielded VM](https://cloud.google.com/compute/shielded-vm/docs/shielded-vm) options: `enable_secure_boot`, `enable_vtpm` and `enable_integrity_monitoring`, each a boolean. Only the keys you set are sent; when the option is unset or empty, GCE applies the image's own defaults. Requires a Shielded VM-capable image. See [Shielded VM](#shielded-vm). |
 
 ### Network
 
@@ -430,6 +431,27 @@ gcloud compute firewall-rules create test-kitchen-winrm \
 
 Narrow `--source-ranges` to the addresses you run Test Kitchen from rather
 than leaving it open to the internet.
+
+### Shielded VM
+
+```yaml
+driver:
+  name: gce
+  project: my-gcp-project
+  zone: us-central1-a
+  image_family: ubuntu-2204-lts
+  image_project: ubuntu-os-cloud
+  shielded_instance_config:
+    enable_secure_boot: true
+    enable_vtpm: true
+    enable_integrity_monitoring: true
+```
+
+The image has to support Shielded VM. Google's current public images do;
+`gcloud compute images describe` lists `shieldedInstanceInitialState` or the
+`UEFI_COMPATIBLE` guest OS feature on the ones that qualify. Secure Boot in
+particular also rejects unsigned kernel modules, so leave it off if your
+cookbook installs third-party drivers.
 
 ### Attaching a GPU
 

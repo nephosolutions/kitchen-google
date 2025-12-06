@@ -57,6 +57,11 @@ RSpec.describe Kitchen::Driver::Gce, "instance payload" do
         metadata: { "owner" => "platform" },
         guest_accelerators: [{ type: "nvidia-tesla-t4", count: 2 }],
         service_account_scopes: ["storage-ro"],
+        shielded_instance_config: {
+          enable_secure_boot: true,
+          enable_vtpm: true,
+          enable_integrity_monitoring: false,
+        },
       }
     end
 
@@ -98,11 +103,26 @@ RSpec.describe Kitchen::Driver::Gce, "instance payload" do
       expect(payload.labels).to eq("team" => "platform")
     end
 
+    it "attaches the shielded instance config" do
+      expect(payload.shielded_instance_config).to be_a(Google::Apis::ComputeV1::ShieldedInstanceConfig)
+      expect(payload.shielded_instance_config.enable_secure_boot).to be(true)
+      expect(payload.shielded_instance_config.enable_vtpm).to be(true)
+      expect(payload.shielded_instance_config.enable_integrity_monitoring).to be(false)
+    end
+
     context "with no service account scopes" do
       let(:driver_config) { { service_account_scopes: [] } }
 
       it "attaches no service account at all" do
         expect(payload.service_accounts).to be_nil
+      end
+    end
+
+    context "with no shielded instance config" do
+      let(:driver_config) { {} }
+
+      it "attaches no shielded instance config, so the image's defaults apply" do
+        expect(payload.shielded_instance_config).to be_nil
       end
     end
   end
@@ -455,6 +475,71 @@ RSpec.describe Kitchen::Driver::Gce, "instance payload" do
 
       it "is nil rather than raising" do
         expect(driver.instance_service_accounts).to be_nil
+      end
+    end
+  end
+
+  describe "#shielded_instance_config" do
+    it "is nil when nothing is configured, so the API default applies" do
+      expect(driver.shielded_instance_config).to be_nil
+    end
+
+    context "with an empty hash" do
+      let(:driver_config) { { shielded_instance_config: {} } }
+
+      it "is nil" do
+        expect(driver.shielded_instance_config).to be_nil
+      end
+    end
+
+    # `shielded_instance_config:` written bare in kitchen.yml parses to nil
+    # rather than to an empty hash, and nil has no #empty?.
+    context "with the option present but empty in kitchen.yml" do
+      let(:driver_config) { { shielded_instance_config: nil } }
+
+      it "is nil rather than raising" do
+        expect(driver.shielded_instance_config).to be_nil
+      end
+    end
+
+    context "with every flag configured" do
+      let(:driver_config) do
+        {
+          shielded_instance_config: {
+            enable_secure_boot: true,
+            enable_vtpm: true,
+            enable_integrity_monitoring: true,
+          },
+        }
+      end
+
+      it "builds the API object" do
+        expect(driver.shielded_instance_config).to be_a(Google::Apis::ComputeV1::ShieldedInstanceConfig)
+      end
+
+      it "enables secure boot" do
+        expect(driver.shielded_instance_config.enable_secure_boot).to be(true)
+      end
+
+      it "enables the vTPM" do
+        expect(driver.shielded_instance_config.enable_vtpm).to be(true)
+      end
+
+      it "enables integrity monitoring" do
+        expect(driver.shielded_instance_config.enable_integrity_monitoring).to be(true)
+      end
+    end
+
+    context "with only some flags configured" do
+      let(:driver_config) { { shielded_instance_config: { enable_secure_boot: false } } }
+
+      it "sends the configured flag" do
+        expect(driver.shielded_instance_config.enable_secure_boot).to be(false)
+      end
+
+      it "leaves the others unset, so GCE decides them" do
+        expect(driver.shielded_instance_config.enable_vtpm).to be_nil
+        expect(driver.shielded_instance_config.enable_integrity_monitoring).to be_nil
       end
     end
   end
