@@ -399,6 +399,103 @@ RSpec.describe Kitchen::Driver::Gce, "disk construction" do
     end
   end
 
+  # The case that actually leaks in CI: a preemptible instance whose insert
+  # GCE refuses with ZONE_RESOURCE_POOL_EXHAUSTED. The extra disk was created
+  # and is READY before the insert goes out, and the instance never comes
+  # into being, so nothing but the driver's own cleanup can remove the disk.
+  # Both failure shapes are covered: the insert request itself raising, and
+  # an accepted insert whose operation then reports the error.
+  describe "cleanup of standalone disks when the instance insert fails" do
+    let(:driver_config) do
+      {
+        disks: {
+          disk0: { disk_size: 10, autodelete_disk: true },
+          disk1: { disk_size: 10, autodelete_disk: true },
+        },
+      }
+    end
+
+    let(:state) { {} }
+
+    before do
+      allow(driver).to receive(:generate_server_name).and_return("tk-test-1")
+      # The instance never existed, so destroy must not find one.
+      allow(compute).to receive(:get_instance).and_raise(ComputeApi.client_error)
+    end
+
+    shared_examples "a create that cleans up its standalone disk" do |error_matcher|
+      it "created the standalone disk before the insert" do
+        expect(compute).to receive(:insert_disk) do |_project, _zone, disk|
+          expect(disk.name).to eq("tk-test-1-disk1")
+          ComputeApi.operation
+        end
+
+        expect { driver.create(state) }.to raise_error(error_matcher)
+      end
+
+      it "deletes the standalone disk" do
+        expect(compute).to receive(:delete_disk)
+          .with("test-project", "test-zone-1a", "tk-test-1-disk1")
+          .and_return(ComputeApi.operation)
+
+        expect { driver.create(state) }.to raise_error(error_matcher)
+      end
+
+      it "does not try to delete the inline boot disk" do
+        expect(compute).not_to receive(:delete_disk)
+          .with("test-project", "test-zone-1a", "tk-test-1-disk0")
+
+        expect { driver.create(state) }.to raise_error(error_matcher)
+      end
+
+      it "does not try to delete an instance that never existed" do
+        expect(compute).not_to receive(:delete_instance)
+
+        expect { driver.create(state) }.to raise_error(error_matcher)
+      end
+
+      it "leaves nothing behind in the state file" do
+        expect { driver.create(state) }.to raise_error(error_matcher)
+
+        expect(state).not_to have_key(:created_disks)
+        expect(state).to be_empty
+      end
+    end
+
+    context "when the insert request itself fails" do
+      before do
+        allow(compute).to receive(:insert_instance)
+          .and_raise(ComputeApi.client_error("ZONE_RESOURCE_POOL_EXHAUSTED: no resources available"))
+      end
+
+      include_examples "a create that cleans up its standalone disk", Google::Apis::ClientError
+    end
+
+    context "when the insert is accepted and its operation then fails" do
+      before do
+        allow(compute).to receive(:insert_instance).and_return(ComputeApi.operation(name: "create-op"))
+        allow(compute).to receive(:get_zone_operation) do |_project, _zone, name|
+          if name == "create-op"
+            ComputeApi.operation(
+              name: name,
+              errors: [{ code: "ZONE_RESOURCE_POOL_EXHAUSTED", message: "The zone does not have enough resources" }]
+            )
+          else
+            ComputeApi.operation(name: name)
+          end
+        end
+      end
+
+      include_examples "a create that cleans up its standalone disk", /Operation create-op failed/
+
+      it "reports GCE's reason" do
+        expect { driver.create(state) }.to raise_error(/failed/)
+
+        expect(log).to include("ZONE_RESOURCE_POOL_EXHAUSTED")
+      end
+    end
+  end
+
   describe "#delete_disk" do
     it "deletes a disk that exists" do
       expect(compute).to receive(:delete_disk)
